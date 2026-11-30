@@ -335,6 +335,59 @@ def _estimar_cache(demanda, ajustes, prop_items, _params):
 def _reset_estimador():
     for k in [k for k in st.session_state if str(k).startswith("est_")]:
         del st.session_state[k]
+    _guardar_dotacion_navegador(None)                    # también borra la dotación guardada en el navegador
+
+
+# Memoria del navegador para la «Dotación actual»: se guarda en el localStorage de quien abre la app (cada computador recuerda la suya; no se comparte ni llega al servidor).
+_MEMORIA_JS = """
+export default function(component) {
+    const { data, setStateValue } = component;
+    const CLAVE = "ccu_capacidad_dotacion_actual";
+    try {
+        if (data && typeof data.guardar === "string") {
+            if (data.guardar) { localStorage.setItem(CLAVE, data.guardar); } else { localStorage.removeItem(CLAVE); }
+        } else if (!window.__ccuDotLeida) {
+            window.__ccuDotLeida = true;
+            const v = localStorage.getItem(CLAVE);
+            if (v) { setStateValue("dot", v); }
+        }
+    } catch (e) {}
+}
+"""
+
+
+_memoria_navegador = st.components.v2.component("ccu_memoria_dotacion", js=_MEMORIA_JS)
+
+
+def _guardar_dotacion_navegador(dot: dict | None):
+    """Pide guardar (dict) o borrar (None) la dotación actual en el navegador; se escribe en la próxima ejecución, al montar el componente."""
+    import json
+    st.session_state["mem_guardar"] = json.dumps({f"{t_}|{r_}": int(v_) for (t_, r_), v_ in dot.items()}) if dot else ""
+    st.session_state["mem_dot_cargada"] = True
+
+
+def _memoria_dotacion():
+    """Monta el componente de memoria; la primera vez que el navegador devuelve una dotación guardada, la aplica como dotación actual confirmada."""
+    import json
+    g = st.session_state.pop("mem_guardar", None)
+    r = _memoria_navegador(key="mem_dot", data={"guardar": g} if g is not None else {}, on_dot_change=lambda: None)
+    v = getattr(r, "dot", None)
+    if st.session_state.get("mem_dot_cargada") or not v:
+        return
+    st.session_state["mem_dot_cargada"] = True
+    base = _dotacion_confirmada()
+    try:
+        leido = {tuple(k.split("|", 1)): int(x) for k, x in json.loads(v).items()}
+    except (ValueError, TypeError, AttributeError):
+        return
+    nuevo = dict(base)
+    for k, x in leido.items():
+        tope = _gruas_cd() if k[1] == "Gruero" else 60
+        if k in base and 0 <= x <= tope:
+            nuevo[k] = x
+    if nuevo != base:
+        st.session_state["est_dot"] = nuevo
+        st.session_state["est_dot_nuevo"] = True
 
 
 def _dotacion_confirmada() -> dict:
@@ -390,6 +443,7 @@ def _dialogo_dotacion():
     if ok or real:
         st.session_state["est_dot"] = nuevo if ok else {k: int(config.personas_turno(*k)) for k in actual}
         st.session_state["est_dot_nuevo"] = True
+        _guardar_dotacion_navegador(nuevo if ok else None)     # queda guardada en este navegador; «Volver a la real» la borra
         st.rerun()
 
 
@@ -638,6 +692,7 @@ def _ancla(id_: str):
 
 def tab_capacidad():
     _ancla("estimador")
+    _memoria_dotacion()
     st.subheader("Estimador de capacidad necesaria")
     st.caption("Ingresar una demanda (cajas facturadas) y obtener la dotación necesaria por turno y rol.")
     if not (RAIZ / "salidas" / "limpio" / "demanda_diaria.csv").exists():
