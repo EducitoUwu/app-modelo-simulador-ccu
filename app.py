@@ -55,7 +55,7 @@ def _agregar_personas(r: dict, vigente: bool, sd):
             if rol == "Gruero" and r["dot"][t][rol] >= _gruas_cd():
                 cols[i_].warning(f"El turno {t} ya tiene {r['dot'][t][rol]} grueros, uno por grúa: agregar otro no sirve (hay {_gruas_cd()} grúas).")
                 continue
-            if cols[i_].button(f"➕ Agregar 1 {rol} al turno {t} y volver a simular", key=f"sim_mas_{t}_{rol}", type="primary" if i_ == 0 else "secondary",
+            if cols[i_].button(f"Agregar 1 {rol} al turno {t} y volver a simular", key=f"sim_mas_{t}_{rol}", type="primary" if i_ == 0 else "secondary",
                                help=f"Hoy se simulan {r['dot'][t][rol]} {rol.lower()}s en el turno {t}" + (f" (ya agregaste {ya})" if ya else "")):
                 ex = dict(st.session_state.get("sim_extra", {}))
                 ex[(t, rol)] = ex.get((t, rol), 0) + 1
@@ -128,6 +128,7 @@ def _seccion_simulacion(demanda, ajustes, est, params, ajustes_tobe=None, opt=No
     Cada corrida queda en una tabla de comparación."""
     from modelo import polivalencia_grilla as pg, simulacion_dia as sd, simulacion_turno_c as sc_
     st.markdown("---")
+    _ancla("simulacion")
     st.markdown("### Simular el día (SimPy)")
     st.caption(f"Demanda: **{demanda:,.0f} cajas** (la de arriba). Los volúmenes y tiempos son los del modelo de capacidad de arriba.".replace(",", "."))
 
@@ -167,7 +168,7 @@ def _seccion_simulacion(demanda, ajustes, est, params, ajustes_tobe=None, opt=No
     elif fuente.startswith("Manual"):
         if "sim_manual" not in st.session_state:                   # la manual parte de la real; se cambia en su ventana emergente
             st.session_state["sim_manual"] = {t: dict(real0[t]) for t in sd.TURNOS}
-        if st.button("✏️ Escribir la dotación a probar", key="sim_btn_manual"):
+        if st.button("Escribir la dotación a probar", key="sim_btn_manual"):
             _dialogo_dotacion_manual(real0)
         dot_base = st.session_state["sim_manual"]
     else:
@@ -196,7 +197,7 @@ def _seccion_simulacion(demanda, ajustes, est, params, ajustes_tobe=None, opt=No
         usar_tobe = st.radio("Tiempos a simular", ["Actuales (AS-IS)", "TO-BE (los de la columna TO-BE)"], horizontal=True, key="sim_tiempos").startswith("TO-BE")
     aj_sim = ajustes_tobe if usar_tobe else ajustes
     seg_rep = 0.3 if combo else 0.2
-    pulsado = st.button("▶ Simular", type="primary", key="sim_run", help=f"≈ {seg_rep:.1f} s por réplica".replace(".", ","), disabled=bool(sobre))
+    pulsado = st.button("Simular", type="primary", key="sim_run", help=f"≈ {seg_rep:.1f} s por réplica".replace(".", ","), disabled=bool(sobre))
     if pulsado:                                                    # una simulación nueva parte de la dotación de la tabla, sin personas agregadas
         st.session_state["sim_extra"] = {}
     extras = dict(st.session_state.get("sim_extra", {}))
@@ -280,6 +281,7 @@ def _tabla_comparacion():
     comp = st.session_state.get("sim_comp", [])
     if not comp:
         return
+    _ancla("comparacion")
     st.markdown("#### Comparación de las corridas")
     df = pd.DataFrame(comp)
     st.dataframe(df, hide_index=True, width="stretch")
@@ -444,6 +446,7 @@ def _gruas_cd() -> int:
 
 def _panel_optimizacion(demanda, ajustes, params):
     """Bloque «Dotación óptima (PuLP)»: el MILP de modelo/optimizacion.py sobre la demanda y los ajustes confirmados."""
+    _ancla("dotacion-optima")
     st.markdown("#### Dotación óptima")
     try:
         r = _optimizar_cache(demanda, ajustes, params)
@@ -482,6 +485,7 @@ def _panel_optimizacion(demanda, ajustes, params):
 
 def _panel_carga_por_tarea(est: dict):
     """Porcentaje de la carga de trabajo por tarea: reparte las horas-persona de cada (turno, rol) entre sus procesos. No calcula nada nuevo."""
+    _ancla("carga-tarea")
     st.markdown("#### Carga de trabajo por tarea (% de las horas-persona)")
     st.caption("Cada barra es el 100% del trabajo de un rol en un turno, repartido entre las tareas que lo componen; el N parcial de cada tarea suma el N de la tabla principal. "
                "Es carga PROMEDIO (no modela colas).")
@@ -541,6 +545,7 @@ def _panel_carga_dia(est: dict, opt: dict | None = None):
         rol.loc[rol.rol == r_, f"N turno {t_}"] = np.nan
     rol["n"] = rol[[f"N turno {t_}" for t_ in config.TURNOS]].sum(axis=1, skipna=True)
     rol["% de la carga del día"] = 100 * rol.horas / total_h
+    _ancla("carga-dia")
     st.markdown("#### Carga de trabajo del día")
     pr = df.groupby(["proceso", "tarea", "rol"]).agg(vol=("volumen", "sum"), horas=("horas_persona", "sum"), n=("n_parcial", "sum")).reset_index().sort_values("horas", ascending=False)
     pr["pct"] = 100 * pr.horas / total_h
@@ -588,9 +593,9 @@ def _dialogo_manual():
 #### Flujo normal (5 pasos)
 1. **Elige la demanda**: Baja, Media o Alta, o escribe un número de cajas.
 2. **Revisa la dotación actual** (cuadro de la derecha). Si no es la de hoy, pulsa **Editar dotación actual** y confirma.
-3. **Pulsa ✅ Confirmar y calcular.** Nada cambia hasta que lo pulses.
+3. **Pulsa «Confirmar y calcular».** Nada cambia hasta que lo pulses.
 4. **Lee la dotación óptima**: personas por rol y turno, comparadas con la real.
-5. **Simula el día** al final de la página: elige cómo se trabaja en el patio, la dotación y pulsa **▶ Simular**.
+5. **Simula el día** al final de la página: elige cómo se trabaja en el patio, la dotación y pulsa **Simular**.
 
 #### Qué hace cada apartado
 | Apartado | Qué muestra |
@@ -615,7 +620,7 @@ def _dialogo_manual():
 - **Hora 99% del picking**: hora en que el turno C termina el 99% de los pedidos. Bien si es antes de las 08:00.
 - **Uso %**: parte del turno en que los grueros o pickers están trabajando.
 - **Escenarios del patio**: el gruero hace todo, o hay **apoyo** (escanea y traslada, sin grúa) o **polivalentes** (además descargan, cargan y hacen el retorno de fletero). Ver el botón **¿Qué hace cada quien?** en la simulación.
-- **➕ Agregar 1 persona**: si el día no es viable, prueba con una persona más en el rol que falla.
+- **Agregar 1 persona**: si el día no es viable, prueba con una persona más en el rol que falla.
 - **Dotación a simular**: la real, la mínima del modelo o **Manual** (se escribe en una ventana y se confirma). La tabla es solo para mirar.
 - **Límites**: la demanda va de 0 a 70.000 cajas. Ningún turno puede tener más de **6 grueros**, porque hay 6 grúas en el CD: si el modelo pide más, aparece un aviso rojo y no se deja simular.
 
@@ -626,7 +631,13 @@ def _dialogo_manual():
 """)
 
 
+def _ancla(id_: str):
+    """Punto de destino de un enlace del menú lateral de la app (#id_). No se ve."""
+    st.markdown(f'<div id="{id_}" class="ccu-ancla"></div>', unsafe_allow_html=True)
+
+
 def tab_capacidad():
+    _ancla("estimador")
     st.subheader("Estimador de capacidad necesaria")
     st.caption("Ingresar una demanda (cajas facturadas) y obtener la dotación necesaria por turno y rol.")
     if not (RAIZ / "salidas" / "limpio" / "demanda_diaria.csv").exists():
@@ -638,7 +649,7 @@ def tab_capacidad():
     defs = {d["clave"]: d for d in capacity.ajustes_por_defecto()}
 
     b_man, b_res, _ = st.columns([1, 1, 4])
-    if b_man.button("📖 Manual de usuario", key="est_manual", width="stretch"):
+    if b_man.button("Manual de usuario", key="est_manual", width="stretch"):
         _dialogo_manual()
     b_res.button("Restablecer valores", on_click=_reset_estimador, key="est_reset", width="stretch")
     with st.container(border=True):
@@ -756,7 +767,7 @@ def tab_capacidad():
     # CONFIRMAR: los cambios de los parámetros NO recalculan el resultado hasta pulsar el botón (se muestra el último resultado confirmado).
     tobe_items = tuple(sorted(t_tobe.items()))
     actual = (demanda, ajustes, tobe_items, desc, fill_real)
-    confirmar = st.button("✅ Confirmar y calcular", type="primary", key="est_confirmar")
+    confirmar = st.button("Confirmar y calcular", type="primary", key="est_confirmar")
     if confirmar or "est_conf" not in st.session_state:
         st.session_state["est_conf"] = actual
     elif st.session_state.pop("est_dot_nuevo", False):     # la dotación se confirma en su ventana: se aplica sola, sin tocar otros cambios pendientes
@@ -773,11 +784,12 @@ def tab_capacidad():
     ajustes_tobe = replace(ajustes_tobe or ajustes, recepcion_pct_planificador=1.0)
     est_tobe = _estimar_cache(demanda, ajustes_tobe, prop_items, params) if ajustes_tobe else None
 
+    _ancla("resultado")
     st.markdown(f"### Resultado: {demanda:,.0f} cajas facturadas ({desc})".replace(",", "."))
     if fill_real is not None:
         st.caption(f"Fill rate real de ese día: {fill_real:.1%}".replace(".", ","))
     for a in est["advertencias"]:
-        if any(x in a for x in ("Cota inferior", "cota inferior", "Régimen", "régimen", "regimen")):
+        if any(x in a for x in ("Cota inferior", "cota inferior", "Régimen", "régimen", "regimen", "Zona saturada", "fuera del rango de calibración")):
             continue
         if "qué pasaría si" in a:              # avisos de volúmenes / tiempo de turno editados: ocultos por ahora (se vuelven a mostrar quitando esta línea)
             continue
@@ -859,10 +871,33 @@ def _encabezado():
 
 
 def main():
-    st.set_page_config(page_title="CCU Coquimbo — Capacidad y simulación", page_icon="🟢", layout="wide")
+    st.set_page_config(page_title="CCU Coquimbo — Capacidad y simulación", page_icon=":material/warehouse:", layout="wide", initial_sidebar_state="expanded")
     _estilo_global()
+    _menu_lateral()
     _encabezado()
     tab_capacidad()
+
+
+SECCIONES = [("estimador", "Demanda y parámetros"), ("resultado", "Resultado"), ("dotacion-optima", "Dotación óptima"),
+             ("carga-tarea", "Carga por tarea"), ("carga-dia", "Carga del día"), ("simulacion", "Simulación del día")]
+
+_CSS_MENU = """<style>
+.ccu-ancla{scroll-margin-top:4.5rem;}
+.ccu-nav a{display:block;padding:7px 12px;margin:2px 0;border-radius:8px;color:#E4EEE8 !important;text-decoration:none !important;border-left:3px solid transparent;font-size:.95rem;}
+.ccu-nav a:hover{background:#1B3B2A;border-left-color:#3DBE6B;}
+.ccu-menu-titulo{font-weight:700;font-size:1.05rem;margin:0;}
+.ccu-menu-sub{opacity:.75;font-size:.82rem;margin:2px 0 14px;}
+</style>"""
+
+
+def _menu_lateral():
+    """Menú lateral: enlaces a cada sección de la página (la página es una sola, porque la simulación usa la demanda y los parámetros confirmados arriba)."""
+    with st.sidebar:
+        st.markdown(_CSS_MENU, unsafe_allow_html=True)
+        st.markdown('<p class="ccu-menu-titulo">CD Coquimbo</p><p class="ccu-menu-sub">Capacidad y simulación operacional</p>', unsafe_allow_html=True)
+        st.markdown('<nav class="ccu-nav">' + "".join(f'<a href="#{a}" target="_self">{t}</a>' for a, t in SECCIONES) + "</nav>", unsafe_allow_html=True)
+        st.markdown("---")
+        st.caption("Los resultados se calculan con la demanda y los parámetros confirmados en «Demanda y parámetros».")
 
 
 if __name__ == "__main__":
