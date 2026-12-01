@@ -269,12 +269,20 @@ def seg_recepcion_por_pallet(pct_planificador: float | None = 0.0) -> float | No
     return seg / pal
 
 
+# RECALIBRACIÓN DEL PICKING CON NOVIEMBRE (2026-11-30, decisión del usuario; `docs/picking noviembre.csv`, noches del 24 al 27-nov con las cajas del día que entregó el equipo).
+# Con el tiempo de septiembre (6,58 min por lista) la simulación terminaba el picking +29 min tarde en esas 4 noches (+64 en la de 33.176 cajas). Factor 0,93: sesgo −1 min,
+# error absoluto medio 28 min (0,90 daba −14 min). La noche del 28-nov (19 pickers, cierre 08:36) queda fuera por anómala. Medido con el mismo método: tiempo productivo por línea
+# 36,5 → 32,1 s y espera entre listas 3,65 → 3,09 min. Las listas por 1.000 cajas (23,0, septiembre) y la utilización (0,649) no cambian. 1.0 = calibración de septiembre.
+FACTOR_PICKING_NOVIEMBRE = 0.93
+
 TIEMPOS_FINALES = {
     "recepcion_directo_stage": (_TR["s_por_pallet_mezcla"], "preliminar", f"planilla de terreno: camión = {_TR['s_fijo_camion']:.0f} s + {_TR['s_por_pallet_marginal']:.1f} s por pallet "
                                 f"({_TR['n_camiones']} camiones, r {_TR['r_tiempo_pallets']:.2f}); con {PALLETS_POR_CAMION_CL:.1f} pallets por camión = {_TR['s_camion_mezcla'] / 60:.1f} min por camión "
                                 f"= {_TR['s_por_pallet_mezcla']:.1f} s por pallet (Diana: 23,5 min, que es el de un camión grande)"),
-    "picking": (60 * _PF["min_lista_picking_pond"], "validado", f"{_FD}: {_PF['min_lista_picking_pond']:.2f} min por lista, promedio ponderado por listas de {_PF['n_pickers_picking']} pickers "
-                f"(el simple daba {_PF['min_lista_picking']:.2f}); utilización {_PF['util_picking_pond']:.3f} sobre la presencia; validado contra 22 noches de septiembre"),
+    "picking": (60 * _PF["min_lista_picking_pond"] * FACTOR_PICKING_NOVIEMBRE, "confiable",
+                f"{_FD}: {_PF['min_lista_picking_pond']:.2f} min por lista (promedio ponderado por listas de {_PF['n_pickers_picking']} pickers, septiembre) × {FACTOR_PICKING_NOVIEMBRE:.2f} "
+                f"= {_PF['min_lista_picking_pond'] * FACTOR_PICKING_NOVIEMBRE:.2f} min: recalibrado con noviembre (2026-11-30; noches del 24 al 27-nov, sesgo de la simulación −1 min); "
+                f"utilización {_PF['util_picking_pond']:.3f} sobre la presencia (sin cambio)"),
     "almacenamiento": (60 * _PF["min_almacenamiento_pallet"], "preliminar", f"{_FD}: {_PF['min_almacenamiento_pallet']:.2f} min por pallet"),
     "reabasto_pallet": (_PF["seg_rdp"], "preliminar", f"{_FD}: 2 min 9 s por pallet, sin desplazamiento (`RDP`!E9; decisión del usuario 2026-10-22)"),
     "reabasto_caja_grua": (_PF["seg_rdc_gruero"], "preliminar", f"{_FD}: 2 min 13 s por tarea"),
@@ -830,6 +838,29 @@ def _volumen_turno(proceso: str, turno: str, ajustes: "Ajustes | None") -> tuple
     return v["total"], v["fuente"]
 
 
+# RETORNO DE FLETERO DEL GRUERO (2026-11-30, regla del usuario): todo trailer cargado (C + A) vuelve una vez con su retorno.
+# Cada trailer que se carga en el A es un camión que volvió a retornar en el A => retornos en A = trailers cargados en A.
+# El resto de los retornos del día (total − A = trailers cargados en el C) llega en el B. El C no recibe retornos.
+ORIGEN_RETORNO_GRUERO = {"A": "A", "B": "C"}
+
+
+def _volumen_carga_turno(turno: str, demanda_cajas_dia: float, parametros, volumenes: dict, ajustes: "Ajustes | None") -> float:
+    """Trailers cargados en un turno, con la misma regla que el bucle de `_resolver_turno` (editado > fijo/sensibilidad > driver × cuota)."""
+    ocurren, _ = _procesos(turno, ajustes)
+    if "carga_camion" not in ocurren:
+        return 0.0
+    ed = ajustes.volumen_editado("carga_camion", turno) if ajustes else None
+    if ed is not None and "carga_camion" not in volumenes:
+        return float(ed)
+    fijo = volumenes.get("carga_camion", ocurren["carga_camion"].volumen_fijo)
+    if fijo is not None:
+        return float(fijo)
+    cu = _cuotas(turno, ajustes)
+    if "carga_camion" not in cu:
+        return 0.0
+    return float(requerimiento("carga_camion", turno, demanda_cajas_dia, parametros, cu["carga_camion"], ajustes=ajustes).volumen)
+
+
 def _resolver_turno(turno: str, demanda_cajas_dia: float,
                     cuotas: dict[str, float] | None = None, parametros=None,
                     volumenes: dict[str, float] | None = None, ajustes: Ajustes | None = None):
@@ -879,14 +910,15 @@ def _resolver_turno(turno: str, demanda_cajas_dia: float,
         reqs = [_recepcion_por_camion(r, turno, demanda_cajas_dia, ajustes) for r in reqs]
     # RETORNO DE FLETERO (gruero), 2026-10-15: se hace cuando llega una 2ª vuelta de camión de carga => un retorno por cada camión cargado fuera del turno C (vueltas ≥ 2).
     # Volumen = trailers de ese turno; el tiempo se toma prestado del retorno medido en el log (insuficiente) y es editable.
-    if turno != "C":                          # 2026-11-25 (decisión del usuario): el retorno de fletero del gruero ocurre solo en A y B, no en C (antes, 2026-10-23, en los tres turnos; en C eran ≈ 10 min de gruero)
-        carga = next((r for r in reqs if r.proceso == "carga_camion"), None)
+    if turno in ORIGEN_RETORNO_GRUERO:        # 2026-11-25: solo en A y B. 2026-11-30: A = trailers cargados en A; B = el resto (total C + A − A = trailers del C); antes, B = 0
+        origen = ORIGEN_RETORNO_GRUERO[turno]
         ed_rg = ajustes.volumen_editado("retorno_fletero_gruero", turno) if ajustes else None
-        base_rg = carga.volumen if carga else 0.0
+        base_rg = _volumen_carga_turno(origen, demanda_cajas_dia, parametros, volumenes, ajustes)
         if ed_rg is not None or base_rg > 0:
-            rr = requerimiento("retorno_fletero_gruero", turno, demanda_cajas_dia, parametros, 1.0, ed_rg if ed_rg is not None else base_rg, "retornos de fletero (1 por camión cargado)",
-                               ajustes, volumen_editado=ed_rg is not None)
-            rr.supuestos.append("un retorno de fletero por cada camión cargado en el turno, solo en A y B (decisión del usuario, 2026-11-25); 33 s por retorno [Excel de Diana]")
+            rr = requerimiento("retorno_fletero_gruero", turno, demanda_cajas_dia, parametros, 1.0, ed_rg if ed_rg is not None else base_rg,
+                               ("retornos de fletero (= trailers cargados en el A)" if turno == "A" else "retornos de fletero (el resto: total C + A − retornos del A = trailers cargados en el C)"), ajustes, volumen_editado=ed_rg is not None)
+            rr.supuestos.append("todo trailer cargado (C + A) vuelve una vez con su retorno: los del A son los que se recargan en el A; el resto llega en el B "
+                                "(regla del usuario, 2026-11-30); el C no recibe retornos; 33 s por retorno [Excel de Diana]")
             reqs.append(rr)
     # CARGA PARA EL CL (2026-10-21, Excel de Diana): el 60% de los camiones de recepción del turno se cargan para el CL. No en el turno C (decisión del usuario: de noche llega
     # a lo más un camión).
